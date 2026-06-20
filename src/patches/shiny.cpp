@@ -9,12 +9,12 @@ const int32_t SHINY_CHARM_ID = 0x278;
 extern void* System_UInt16_array_TypeInfo;
 
 uint8_t ShinyRolls() {
-    uint8_t rolls = 8;
+    uint8_t rolls = 245;
 
     Dpr::Item::ItemInfo_o * item = ItemWork::GetItemInfo(SHINY_CHARM_ID, nullptr);
     if (item != nullptr && item->get_count(nullptr) > 0)
     {
-        rolls += 2;
+        rolls += 1;
     }
 
     return rolls;

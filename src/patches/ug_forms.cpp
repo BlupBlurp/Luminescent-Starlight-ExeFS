@@ -4,6 +4,9 @@
 #include "System/Array.hpp"
 #include "logger.hpp"
 
+// Sma says that this will work but it's fully replacing the odds, which means the digglett thing wont make a difference. This is fine for now tho
+extern uint8_t ShinyRolls();
+
 
 namespace XLSXContent
 {
@@ -125,6 +128,7 @@ void Dpr_UnderGround_UgPokeLottery_LotteryPoke(UgPokeLottery_o *__this,
                MethodInfo *method)
 {
     socket_log_fmt("Dpr_UnderGround_UgPokeLottery_LotteryPoke\n");
+    (void)rareTryCount;
     // socket_log_fmt("Pml::Local::Random::GetValue: %08X\n", &Pml::Local::Random::GetValue);
     socket_log_fmt("Dpr::UnderGround::UgPokeLottery::CreatePokemonParam_by_Tokusei: %08X\n", &UgPokeLottery_o::CreatePokemonParam_by_Tokusei);
     socket_log_fmt("Pml::PokePara::CoreParam::ChangeFormNo: %08X\n", &Pml::PokePara::CoreParam::ChangeFormNo);
@@ -140,7 +144,7 @@ void Dpr_UnderGround_UgPokeLottery_LotteryPoke(UgPokeLottery_o *__this,
         int32_t formNo = (inMonsNo & 0xFFFF0000) >> 16;
         // socket_log_fmt("Version: %X\n", version);
         socket_log_fmt("MonsNo: %X\n", monsNo);
-        Pml::PokePara::CoreParam * poke_param = __this->CreatePokemonParam_by_Tokusei(monsNo, rareTryCount, (MethodInfo *) nullptr);
+        Pml::PokePara::CoreParam * poke_param = __this->CreatePokemonParam_by_Tokusei(monsNo, ShinyRolls(), (MethodInfo *) nullptr);
         socket_log_fmt("Poke Param: %X\n", poke_param);
         if (formNo != 0)
         {
