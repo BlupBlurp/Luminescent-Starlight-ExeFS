@@ -10,9 +10,9 @@
 // Slot 1 (replaces Chimchar/Fire)  — Player picks middle
 // Slot 2 (replaces Piplup/Water)   — Player picks right
 // ============================================================================
-const int32_t STARTER_0_ID = 186;  // Turtwig
-const int32_t STARTER_1_ID = 186;  // Chimchar
-const int32_t STARTER_2_ID = 186;  // Piplup
+const int32_t STARTER_0_ID = 387;  // Turtwig
+const int32_t STARTER_1_ID = 390;  // Chimchar
+const int32_t STARTER_2_ID = 393;  // Piplup
 
 // Type IDs for the rival starter type display
 const int32_t TYPE_GRASS = 0xB;

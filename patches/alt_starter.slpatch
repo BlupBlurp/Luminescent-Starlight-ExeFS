@@ -41,12 +41,12 @@
 
 // Starter 0 — replace Turtwig (387 = 0x183) with STARTER_0_ID
 01ad0bf8:
-    mov w8, #186
+    mov w8, #387
 
 // Starter 1 — replace Chimchar (390 = 0x186) with STARTER_1_ID
 01ad0c28:
-    mov w8, #186
+    mov w8, #390
 
 // Starter 2 — replace Piplup (393 = 0x189) with STARTER_2_ID
 01ad0c5c:
-    mov w8, #186
+    mov w8, #393
