@@ -447,17 +447,27 @@ class ExefsEditorApp:
             self._try_load_from_ips(path)
 
     def _find_default_exefs(self) -> Optional[str]:
-        """Look for exefs/ folder next to the script, containing the .ips file."""
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        exefs_dir = os.path.join(script_dir, "exefs")
-        if not os.path.isdir(exefs_dir):
-            return None
+            """Look for exefs/ folder next to the executable/script, containing the .ips file."""
+            # Check if the script is running bundled inside a PyInstaller EXE
+            if getattr(sys, 'frozen', False):
+                # Path of the actual .exe file
+                script_dir = os.path.dirname(os.path.abspath(sys.executable))
+            else:
+                # Normal python script path
+                script_dir = os.path.dirname(os.path.abspath(__file__))
 
-        # Find any .ips file
-        ips_files = [f for f in os.listdir(exefs_dir) if f.endswith(".ips")]
-        if not ips_files:
-            return None
-        return os.path.join(exefs_dir, ips_files[0])
+            exefs_dir = os.path.join(script_dir, "exefs")
+            if not os.path.isdir(exefs_dir):
+                return None
+
+            # Find any .ips file
+            try:
+                ips_files = [f for f in os.listdir(exefs_dir) if f.endswith(".ips")]
+                if not ips_files:
+                    return None
+                return os.path.join(exefs_dir, ips_files[0])
+            except Exception:
+                return None
 
     def _find_nearby_nso(self, ips_dir: str) -> Optional[str]:
         """Find subsdk1 near the given IPS directory."""
