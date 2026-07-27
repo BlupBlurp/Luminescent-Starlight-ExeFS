@@ -9,6 +9,11 @@
 // Slot 0 (replaces Turtwig/Grass)  — Player picks left
 // Slot 1 (replaces Chimchar/Fire)  — Player picks middle
 // Slot 2 (replaces Piplup/Water)   — Player picks right
+//
+// NOTE: These are source-level defaults only. The actual starter values
+// are patched at build time via the .slpatch system (IPS patches in the
+// main NSO). The tool at tools/lumi_exefs_editor.py patches these values
+// in the IPS file without needing a rebuild.
 // ============================================================================
 const int32_t STARTER_0_ID = 387;  // Turtwig
 const int32_t STARTER_1_ID = 390;  // Chimchar

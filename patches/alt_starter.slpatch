@@ -1,52 +1,68 @@
 [target=main, version=bd_130]
-// PlayerWork::get_defaultPokeNo
-02cf13d0:
-    b PlayerWork_get_defaultPokeNo
-
-// PlayerWork::get_defaultPokeType
-02cf1320:
-    b PlayerWork_get_defaultPokeType
-
-// PlayerWork::get_rivalPokeNo
-02cf1750:
-    b PlayerWork_get_rivalPokeNo
-
-// PlayerWork::get_rivalPokeType
-02cf1590:
-    b PlayerWork_get_rivalPokeType
-
-// PlayerWork::get_supportPokeNo
-02cf19c0:
-    b PlayerWork_get_supportPokeNo
-
-// PlayerWork::get_supportPokeType
-02cf1910:
-    b PlayerWork_get_supportPokeType
-
-// Demo_Starters_SelectPoke
-01ad0560:
-    b Demo_Starters_SelectPoke
-
 // ============================================================================
 // Demo scene: override starter MonsNo values in Demo_Gosanke.Enter
 //
-// These are the EXACT same offsets ExLaunch uses for its INLINE hooks.
-// ExLaunch's HOOK_DEFINE_INLINE replaces the instruction AT this address
-// (which is "mov w8, #0x183" / "mov w8, #0x186" / "mov w8, #0x189").
-// We replace that same instruction with our custom values directly.
-//
-// SYNC WARNING: Keep #NNN values in sync with STARTER_0/1/2_ID in
-// alt_starter.cpp. Change BOTH files together.
+// These set the 3D models shown in the briefcase.
 // ============================================================================
 
-// Starter 0 — replace Turtwig (387 = 0x183) with STARTER_0_ID
+// Starter 0 — replaces Turtwig (387 = 0x183)
 01ad0bf8:
     mov w8, #387
 
-// Starter 1 — replace Chimchar (390 = 0x186) with STARTER_1_ID
+// Starter 1 — replaces Chimchar (390 = 0x186)
 01ad0c28:
     mov w8, #390
 
-// Starter 2 — replace Piplup (393 = 0x189) with STARTER_2_ID
+// Starter 2 — replaces Piplup (393 = 0x189)
 01ad0c5c:
     mov w8, #393
+
+// ============================================================================
+// PlayerWork::get_defaultPokeNo — internal mov instructions
+//
+// These are inside the ORIGINAL function in main NSO (at 0x02CF13D0).
+// We patch the mov immediates directly instead of redirecting to subsdk1,
+// so all changes go through IPS (no NSO modification needed).
+// Offsets from BDSP-Randomizers.
+// ============================================================================
+
+// Slot 0 (grass / left choice) — mov w0, #STARTER_0_ID
+02cf1498:
+    mov w0, #387
+
+// Slot 1 (fire / middle choice) — mov w8, #STARTER_1_ID
+02cf1524:
+    mov w8, #390
+
+// Slot 2 (water / right choice) — mov w9, #STARTER_2_ID
+02cf1528:
+    mov w9, #393
+
+// ============================================================================
+// PlayerWork::get_rivalPokeNo — internal mov instructions
+//
+// Player picks 0 → Rival gets 1 (STARTER_1_ID)
+// Player picks 1 → Rival gets 2 (STARTER_2_ID)
+// Player picks 2 → Rival gets 0 (STARTER_0_ID)
+// ============================================================================
+
+// Slot 0 case → rival gets slot 1
+02cf1818:
+    mov w0, #390
+
+// Slot 1 case → rival gets slot 2
+02cf18a4:
+    mov w8, #393
+
+// Slot 2 case → rival gets slot 0
+02cf18a8:
+    mov w8, #387
+
+// ============================================================================
+// Demo_Starters_SelectPoke — called when cursor moves in starter selection
+// Currently a no-op but kept for future cry playback implementation.
+// ============================================================================
+
+// Note: removed function redirections (b PlayerWork_get_*).
+// Starter values are now patched directly in the original main NSO
+// functions via the mov instructions above. No subsdk1 writes needed.

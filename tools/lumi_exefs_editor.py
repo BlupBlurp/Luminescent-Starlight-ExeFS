@@ -33,31 +33,58 @@ NSO_SUBSDK1_LOAD_ADDR = 0x05708000
 SHINY_MAGIC = 0xBD5D1234
 SHINY_MAGIC_BYTES = b"\x34\x12\x5D\xBD"  # little-endian
 
-STARTER_ADDRESSES: Dict[int, int] = {
+# Starter address sets — all patched via IPS (main NSO, applied after decompression)
+# Demo scene display (briefcase models): mov w8, #NNN
+_DEMO_ADDRESSES: Dict[int, int] = {
     0: 0x01AD0BF8,
     1: 0x01AD0C28,
     2: 0x01AD0C5C,
 }
 
-MOVZ_W8_BASE = 0x52800000 | 8
+# PlayerWork::get_defaultPokeNo — internal mov instructions (player's starter)
+# Slot → slot's own MonsNo (direct mapping)
+_PLAYER_ADDRESSES: Dict[int, int] = {
+    0: 0x02CF1498,  # mov w0, #STARTER_0_ID
+    1: 0x02CF1524,  # mov w8, #STARTER_1_ID
+    2: 0x02CF1528,  # mov w9, #STARTER_2_ID
+}
+
+# PlayerWork::get_rivalPokeNo — internal mov instructions (rival's starter)
+# Player picks slot S → rival gets (S+1) % 3
+# So slot 0 maps to starter[1], slot 1→starter[2], slot 2→starter[0]
+_RIVAL_ADDRESSES: Dict[int, int] = {
+    0: 0x02CF1818,  # player picks 0 → rival gets slot 1 → mov w0, #STARTER_1_ID
+    1: 0x02CF18A4,  # player picks 1 → rival gets slot 2 → mov w8, #STARTER_2_ID
+    2: 0x02CF18A8,  # player picks 2 → rival gets slot 0 → mov w8, #STARTER_0_ID
+}
+
+# Address sets to read from (source of truth for current values)
+# Player addresses are the primary source; demo is only for display
+STARTER_ADDRESSES = _PLAYER_ADDRESSES
+
+# MOVZ encoding: bits [31:23] = 110100101, bits [22:21] = hw, bit [20:5] = imm16, bits [4:0] = Rd
+MOVZ_BASE = 0x52800000       # MOVZ with hw=0, imm16=0, Rd=0
+MOVZ_MASK = 0xFFE00000       # Mask for opcode + hw fields (bits 31:21)
 
 
 # ---------------------------------------------------------------------------
 # ARM64 helpers
 # ---------------------------------------------------------------------------
 
-def encode_movz_w8(imm16: int) -> int:
+def encode_movz(imm16: int, rd: int = 8) -> int:
+    """Encode MOVZ Wd, #imm16. Rd defaults to 8 (w8) for backward compat."""
     if imm16 < 0 or imm16 > 0xFFFF:
         raise ValueError(f"Immediate {imm16} out of range (0-65535)")
-    return MOVZ_W8_BASE | (imm16 << 5)
+    return MOVZ_BASE | (imm16 << 5) | (rd & 0x1F)
 
 
 def decode_movz_imm(instr: int) -> int:
     return (instr >> 5) & 0xFFFF
 
 
-def is_movz_w8(instr: int) -> bool:
-    return (instr & 0xFFE0001F) == MOVZ_W8_BASE
+def is_movz(instr: int) -> bool:
+    """Check if instruction is any MOVZ with hw=0 (any destination register)."""
+    return (instr & MOVZ_MASK) == MOVZ_BASE
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +119,7 @@ def _find_ips_record(data: bytes, target_offset: int) -> Optional[Tuple[int, int
 
 
 def read_current_starters(ips_data: bytes) -> Optional[Tuple[int, int, int]]:
+    """Read starter MonsNo values from the IPS file (player starter function)."""
     values = []
     for slot in range(3):
         target = _ips_offset(STARTER_ADDRESSES[slot], NSO_MAIN_LOAD_ADDR)
@@ -102,14 +130,16 @@ def read_current_starters(ips_data: bytes) -> Optional[Tuple[int, int, int]]:
         if pos + 4 > len(ips_data):
             return None
         raw = struct.unpack("<I", ips_data[pos:pos + 4])[0]
-        if not is_movz_w8(raw):
+        if not is_movz(raw):
             return None
         values.append(decode_movz_imm(raw))
     return tuple(values)  # type: ignore
 
 
-def write_starter(ips_data: bytearray, slot: int, new_monsno: int) -> bool:
-    target = _ips_offset(STARTER_ADDRESSES[slot], NSO_MAIN_LOAD_ADDR)
+def _write_address(ips_data: bytearray, addr: int, new_monsno: int) -> bool:
+    """Write a single mov w#, #NNN instruction at the given virtual address,
+    preserving the original destination register."""
+    target = _ips_offset(addr, NSO_MAIN_LOAD_ADDR)
     result = _find_ips_record(bytes(ips_data), target)
     if result is None:
         return False
@@ -117,14 +147,29 @@ def write_starter(ips_data: bytearray, slot: int, new_monsno: int) -> bool:
     if pos + 4 > len(ips_data):
         return False
     raw = struct.unpack("<I", ips_data[pos:pos + 4])[0]
-    if not is_movz_w8(raw):
+    if not is_movz(raw):
         return False
-    ips_data[pos:pos + 4] = struct.pack("<I", encode_movz_w8(new_monsno))
+    rd = raw & 0x1F  # preserve original destination register (w0, w8, w9, etc.)
+    ips_data[pos:pos + 4] = struct.pack("<I", encode_movz(new_monsno, rd))
     return True
 
 
 def write_all_starters(ips_data: bytearray, starters: Tuple[int, int, int]) -> bool:
-    return all(write_starter(ips_data, s, starters[s]) for s in range(3))
+    """Write starter IDs to ALL address sets: demo scene, player function, rival function."""
+    # Demo scene display (briefcase models)
+    for s in range(3):
+        if not _write_address(ips_data, _DEMO_ADDRESSES[s], starters[s]):
+            return False
+    # Player starter function
+    for s in range(3):
+        if not _write_address(ips_data, _PLAYER_ADDRESSES[s], starters[s]):
+            return False
+    # Rival starter function (shifted: player picks s → rival gets (s+1)%3)
+    for s in range(3):
+        rival_slot = (s + 1) % 3
+        if not _write_address(ips_data, _RIVAL_ADDRESSES[s], starters[rival_slot]):
+            return False
+    return True
 
 
 def read_shiny_rolls_from_nso(nso_data: bytearray) -> Optional[Tuple[int, int]]:
@@ -376,21 +421,23 @@ class ExefsEditorApp:
         if ips_raw is not None and ips_raw.startswith(IPS_HEADER_MAGIC):
             self.ips_data = bytearray(ips_raw)
             self.ips_path = ips_path
-            starters = read_current_starters(ips_raw)
-            if starters is not None:
-                self.original_starters = starters
-                self.current_starters = starters
-            else:
-                errors.append("Could not find starter instructions in IPS.")
+
+            # Read current starters from IPS (player function values)
+            ips_starters = read_current_starters(ips_raw)
+            if ips_starters is not None:
+                self.original_starters = ips_starters
+                self.current_starters = ips_starters
         elif ips_raw is not None:
             errors.append("Not a valid IPS32 file.")
 
-        # Load NSO (subsdk1) for shiny rolls
+        # Load NSO (subsdk1) for shiny rolls only
         nso_loaded = False
         if nso_path:
             try:
                 self.nso_data = bytearray(open(nso_path, "rb").read())
                 self.nso_path = nso_path
+
+                # Read shiny rolls
                 rolls = read_shiny_rolls_from_nso(self.nso_data)
                 if rolls is not None:
                     self.original_shiny_rolls = rolls
@@ -515,21 +562,23 @@ class ExefsEditorApp:
                 new_starters[i] = monsno
                 starter_changed = True
 
-        if starter_changed and self.ips_data:
-            modified_ips = bytearray(self.ips_data)
-            if write_all_starters(modified_ips, tuple(new_starters)):
-                try:
-                    with open(self.ips_path, "wb") as f:
-                        f.write(modified_ips)
-                    self.ips_data = modified_ips
-                    self.current_starters = tuple(new_starters)
-                    changes.append("starters")
-                except Exception as e:
-                    errors.append(f"IPS write: {e}")
+        if starter_changed:
+            # Write to IPS file (all 9 addresses: demo + player + rival)
+            if self.ips_data:
+                modified_ips = bytearray(self.ips_data)
+                if write_all_starters(modified_ips, tuple(new_starters)):
+                    try:
+                        with open(self.ips_path, "wb") as f:
+                            f.write(modified_ips)
+                        self.ips_data = modified_ips
+                        self.current_starters = tuple(new_starters)
+                        changes.append("starters")
+                    except Exception as e:
+                        errors.append(f"IPS write: {e}")
+                else:
+                    errors.append("Failed to write starter instructions in IPS.")
             else:
-                errors.append("Failed to write starter instructions in IPS.")
-        elif starter_changed:
-            errors.append("No IPS file loaded for starter changes.")
+                errors.append("No IPS file loaded for starter update.")
 
         # --- Shiny changes ---
         shiny_changed = False
