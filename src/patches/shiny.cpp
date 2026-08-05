@@ -6,25 +6,28 @@
 
 const int32_t SHINY_CHARM_ID = 0x278;
 
+// Main NSO addresses where shiny roll values are stored as MOVZ instructions.
+// These are in dead code after the unconditional branch at 0x020521d0
+// (see patches/shiny.slpatch). The exefs editor patches the immediates
+// directly in the IPS file — no subsdk1 modification needed.
+const uint32_t SHINY_BASE_ROLLS_ADDR  = 0x020521d4;
+const uint32_t SHINY_CHARM_BONUS_ADDR = 0x020521d8;
+
 extern void* System_UInt16_array_TypeInfo;
 
-// Shiny roll data with magic marker for the exefs editor to find in subsdk1.
-// volatile prevents constant-folding; used prevents linker GC; placed in
-// regular .data (no custom section) to survive --gc-sections.
-__attribute__((used))
-volatile struct {
-    uint32_t magic;
-    uint8_t base_rolls;
-    uint8_t charm_bonus;
-} SHINY_DATA = {0xBD5D1234, 8, 2};
+// Read a u8 value from a MOVZ Wd, #imm16 instruction in the main NSO.
+static uint8_t ReadShinyValue(uint32_t addr) {
+    uint32_t instr = *(volatile uint32_t *)addr;
+    return (uint8_t)((instr >> 5) & 0xFFFF);
+}
 
 uint8_t ShinyRolls() {
-    uint8_t rolls = SHINY_DATA.base_rolls;
+    uint8_t rolls = ReadShinyValue(SHINY_BASE_ROLLS_ADDR);
 
     Dpr::Item::ItemInfo_o * item = ItemWork::GetItemInfo(SHINY_CHARM_ID, nullptr);
     if (item != nullptr && item->get_count(nullptr) > 0)
     {
-        rolls += SHINY_DATA.charm_bonus;
+        rolls += ReadShinyValue(SHINY_CHARM_BONUS_ADDR);
     }
 
     return rolls;

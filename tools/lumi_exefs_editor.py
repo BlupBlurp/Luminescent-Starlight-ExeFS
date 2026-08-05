@@ -3,7 +3,7 @@
 Luminescent Diamond ExeFS Editor
 
 Edits starter Pokemon and shiny odds directly in already-built
-.ips and .nso files -- no cmake rebuild required.
+.ips patch files -- no cmake rebuild required.
 
 Usage:
     python3 lumi_exefs_editor.py
@@ -23,15 +23,15 @@ from typing import Optional, Dict, Tuple, List
 
 IPS_BUILD_ID = "94CEAE325C205C4B9D6F7235552F28FD"
 IPS_FILENAME = f"{IPS_BUILD_ID}.ips"
-NSO_SUBSDK1_FILENAME = "subsdk1"
-IPS_HEADER_MAGIC = b"IPS32"
-IPS_EOF_MAGIC = b"EEOF"
 NSO_HEADER_LEN = 0x100
 NSO_MAIN_LOAD_ADDR = 0x00000000
-NSO_SUBSDK1_LOAD_ADDR = 0x05708000
+IPS_HEADER_MAGIC = b"IPS32"
+IPS_EOF_MAGIC = b"EEOF"
 
-SHINY_MAGIC = 0xBD5D1234
-SHINY_MAGIC_BYTES = b"\x34\x12\x5D\xBD"  # little-endian
+# Shiny roll addresses — mov instructions in dead code after the shiny branch.
+# See patches/shiny.slpatch. The editor patches the immediates directly.
+SHINY_BASE_ROLLS_ADDR  = 0x020521d4  # mov w8, #base_rolls
+SHINY_CHARM_BONUS_ADDR = 0x020521d8  # mov w8, #charm_bonus
 
 # Starter address sets — all patched via IPS (main NSO, applied after decompression)
 # Demo scene display (briefcase models): mov w8, #NNN
@@ -136,13 +136,17 @@ def read_current_starters(ips_data: bytes) -> Optional[Tuple[int, int, int]]:
     return tuple(values)  # type: ignore
 
 
-def _write_address(ips_data: bytearray, addr: int, new_monsno: int) -> bool:
-    """Write a single mov w#, #NNN instruction at the given virtual address,
-    preserving the original destination register."""
+def _write_address(ips_data: bytearray, addr: int, new_value: int, rd: int = 8) -> bool:
+    """Write a single mov w#, #NNN instruction at the given virtual address
+    in the IPS file. If no record covers the address, a new 4-byte record
+    is inserted with the given value and default destination register."""
     target = _ips_offset(addr, NSO_MAIN_LOAD_ADDR)
     result = _find_ips_record(bytes(ips_data), target)
+
     if result is None:
-        return False
+        # Record doesn't exist — insert a new one before EOF
+        return _insert_ips_record(ips_data, target, encode_movz(new_value, rd))
+
     pos = result[1]
     if pos + 4 > len(ips_data):
         return False
@@ -150,7 +154,23 @@ def _write_address(ips_data: bytearray, addr: int, new_monsno: int) -> bool:
     if not is_movz(raw):
         return False
     rd = raw & 0x1F  # preserve original destination register (w0, w8, w9, etc.)
-    ips_data[pos:pos + 4] = struct.pack("<I", encode_movz(new_monsno, rd))
+    ips_data[pos:pos + 4] = struct.pack("<I", encode_movz(new_value, rd))
+    return True
+
+
+def _insert_ips_record(ips_data: bytearray, target_offset: int, value: int) -> bool:
+    """Insert a new 4-byte IPS record at target_offset with the given value.
+    Returns True on success."""
+    # Find EOF position
+    eof_pos = ips_data.find(IPS_EOF_MAGIC)
+    if eof_pos < 0:
+        return False
+
+    # Build the new record: [offset:4][length:2][data:4]
+    record = struct.pack(">IH", target_offset, 4) + struct.pack("<I", value)
+
+    # Insert before EOF
+    ips_data[eof_pos:eof_pos] = record
     return True
 
 
@@ -172,21 +192,36 @@ def write_all_starters(ips_data: bytearray, starters: Tuple[int, int, int]) -> b
     return True
 
 
-def read_shiny_rolls_from_nso(nso_data: bytearray) -> Optional[Tuple[int, int]]:
-    """Find shiny roll values in subsdk1 by searching for the magic marker."""
-    pos = nso_data.find(SHINY_MAGIC_BYTES)
-    if pos < 0 or pos + 6 > len(nso_data):
-        return None
-    return (nso_data[pos + 4], nso_data[pos + 5])
+def read_current_shiny_rolls(ips_data: bytes) -> Tuple[int, int]:
+    """Read shiny roll values from the IPS file (mov instructions in main NSO).
+    Returns defaults (8, 2) if records don't exist yet."""
+    defaults = (8, 2)
+    addrs = [SHINY_BASE_ROLLS_ADDR, SHINY_CHARM_BONUS_ADDR]
+    values = []
+    for i, addr in enumerate(addrs):
+        target = _ips_offset(addr, NSO_MAIN_LOAD_ADDR)
+        result = _find_ips_record(ips_data, target)
+        if result is None:
+            values.append(defaults[i])
+            continue
+        pos = result[1]
+        if pos + 4 > len(ips_data):
+            values.append(defaults[i])
+            continue
+        raw = struct.unpack("<I", ips_data[pos:pos + 4])[0]
+        if not is_movz(raw):
+            values.append(defaults[i])
+            continue
+        values.append(decode_movz_imm(raw))
+    return (values[0], values[1])
 
 
-def write_shiny_rolls_to_nso(nso_data: bytearray, base_rolls: int, charm_bonus: int) -> bool:
-    """Write shiny roll values to subsdk1 via the magic marker."""
-    pos = nso_data.find(SHINY_MAGIC_BYTES)
-    if pos < 0 or pos + 6 > len(nso_data):
+def write_shiny_rolls_to_ips(ips_data: bytearray, base_rolls: int, charm_bonus: int) -> bool:
+    """Write shiny roll values to IPS file (mov instructions in main NSO)."""
+    if not _write_address(ips_data, SHINY_BASE_ROLLS_ADDR, base_rolls):
         return False
-    nso_data[pos + 4] = base_rolls & 0xFF
-    nso_data[pos + 5] = charm_bonus & 0xFF
+    if not _write_address(ips_data, SHINY_CHARM_BONUS_ADDR, charm_bonus):
+        return False
     return True
 
 
@@ -243,11 +278,9 @@ class ExefsEditorApp:
         self.root.minsize(520, 460)
         self.root.configure(bg="#1e1e2e")
 
-        # State
+        # State — only IPS file needed now (both starters and shiny are in it)
         self.ips_path: Optional[str] = None
-        self.nso_path: Optional[str] = None
         self.ips_data: Optional[bytearray] = None
-        self.nso_data: Optional[bytearray] = None
         self.original_starters: Optional[Tuple[int, int, int]] = None
         self.current_starters: Tuple[int, int, int] = (186, 186, 186)
         self.original_shiny_rolls: Optional[Tuple[int, int]] = None
@@ -400,14 +433,15 @@ class ExefsEditorApp:
         # Footer
         ttk.Separator(main, orient="horizontal").pack(fill="x", pady=(0, 8))
         ttk.Label(main,
-                  text="Enter Pokemon as numeric ID (0-65535). Hover labels for details.",
+                  text="Enter numeric values. Shiny total must be <= 255.",
                   style="Subtitle.TLabel").pack(anchor="w")
 
     # -----------------------------------------------------------------------
     # Data loading
     # -----------------------------------------------------------------------
 
-    def _load_all(self, ips_path: str, nso_path: Optional[str] = None):
+    def _load_all(self, ips_path: str, _nso_path: Optional[str] = None):
+        """Load the IPS file and read both starters and shiny rolls from it."""
         errors = []
 
         # Load IPS
@@ -427,39 +461,24 @@ class ExefsEditorApp:
             if ips_starters is not None:
                 self.original_starters = ips_starters
                 self.current_starters = ips_starters
+
+            # Read shiny rolls from IPS (mov instructions in main NSO)
+            ips_shiny = read_current_shiny_rolls(ips_raw)
+            self.original_shiny_rolls = ips_shiny
+            self.current_shiny_rolls = ips_shiny
         elif ips_raw is not None:
             errors.append("Not a valid IPS32 file.")
-
-        # Load NSO (subsdk1) for shiny rolls only
-        nso_loaded = False
-        if nso_path:
-            try:
-                self.nso_data = bytearray(open(nso_path, "rb").read())
-                self.nso_path = nso_path
-
-                # Read shiny rolls
-                rolls = read_shiny_rolls_from_nso(self.nso_data)
-                if rolls is not None:
-                    self.original_shiny_rolls = rolls
-                    self.current_shiny_rolls = rolls
-                    nso_loaded = True
-                else:
-                    errors.append("Could not locate shiny data magic marker in subsdk1.")
-            except Exception as e:
-                errors.append(f"NSO: {e}")
 
         # Update UI
         if self.ips_path:
             fname = os.path.basename(ips_path)
-            nso_info = " + subsdk1" if nso_loaded else ""
-            self.file_label.configure(text=f"{fname}{nso_info}", style="Status.TLabel")
+            self.file_label.configure(text=fname, style="Status.TLabel")
             self._update_display()
             msgs = []
             if self.original_starters:
                 msgs.append("starters")
-            if self.original_shiny_rolls:
-                msgs.append("shiny rolls")
-            status = ", ".join(msgs) if msgs else "no editable values"
+            msgs.append("shiny rolls")
+            status = ", ".join(msgs)
             if errors:
                 self._set_status(f"Loaded {status}. Warnings: {'; '.join(errors)}")
             else:
@@ -516,16 +535,6 @@ class ExefsEditorApp:
             except Exception:
                 return None
 
-    def _find_nearby_nso(self, ips_dir: str) -> Optional[str]:
-        """Find subsdk1 near the given IPS directory."""
-        candidate = os.path.join(ips_dir, NSO_SUBSDK1_FILENAME)
-        if os.path.isfile(candidate):
-            return candidate
-        for root, dirs, files in os.walk(ips_dir):
-            if NSO_SUBSDK1_FILENAME in files and "exefs" in root:
-                return os.path.join(root, NSO_SUBSDK1_FILENAME)
-        return None
-
     def _auto_detect_from(self, directory: str):
         if os.path.isfile(directory):
             self._try_load_from_ips(directory)
@@ -537,8 +546,7 @@ class ExefsEditorApp:
             self._set_error(f"No {IPS_FILENAME} found in {directory}")
 
     def _try_load_from_ips(self, ips_path: str):
-        nso_path = self._find_nearby_nso(os.path.dirname(ips_path))
-        self._load_all(ips_path, nso_path)
+        self._load_all(ips_path)
 
     def _apply_changes(self):
         changes = []
@@ -592,7 +600,7 @@ class ExefsEditorApp:
         if new_base != self.current_shiny_rolls[0] or new_bonus != self.current_shiny_rolls[1]:
             shiny_changed = True
 
-        if shiny_changed and self.nso_data:
+        if shiny_changed and self.ips_data:
             if new_base < 0 or new_base > 255:
                 errors.append(f"Base rolls {new_base} out of range (0-255)")
             elif new_bonus < 0 or new_bonus > 255:
@@ -600,18 +608,18 @@ class ExefsEditorApp:
             elif new_base + new_bonus > 255:
                 errors.append(
                     f"Sum of base + bonus ({new_base + new_bonus}) exceeds 255")
-            elif write_shiny_rolls_to_nso(self.nso_data, new_base, new_bonus):
+            elif write_shiny_rolls_to_ips(self.ips_data, new_base, new_bonus):
                 try:
-                    with open(self.nso_path, "wb") as f:
-                        f.write(self.nso_data)
+                    with open(self.ips_path, "wb") as f:
+                        f.write(self.ips_data)
                     self.current_shiny_rolls = (new_base, new_bonus)
                     changes.append("shiny rolls")
                 except Exception as e:
-                    errors.append(f"NSO write: {e}")
+                    errors.append(f"IPS write: {e}")
             else:
-                errors.append("Failed to find/write shiny roll values in NSO.")
+                errors.append("Failed to write shiny roll instructions in IPS.")
         elif shiny_changed:
-            errors.append("NSO file not loaded - cannot write shiny changes.")
+            errors.append("IPS file not loaded - cannot write shiny changes.")
 
         # --- Report ---
         self._update_display()

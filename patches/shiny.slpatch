@@ -1,4 +1,9 @@
 [target=main, version=bd_130]
 
+// Shiny roll constructor replacement + embedded odds values.
+// All three instructions form a single 12-byte IPS record so the
+// exefs editor can patch the immediates at fixed byte offsets (+4, +8).
 020521d0:
     b Shiny_InitialSpec_ctor
+    mov w8, #8        // base_rolls (default 8)
+    mov w8, #2        // charm_bonus (default 2)
